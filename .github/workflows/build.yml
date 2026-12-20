@@ -1,4 +1,4 @@
-name: Build and Publish Release
+name: Build Cross-Platform Packages & Auto Release
 
 on:
   push:
@@ -9,14 +9,19 @@ permissions:
   contents: write
 
 jobs:
-  build-release:
-    runs-on: windows-latest
-
+  # Этап 1: Определяем версию из кода
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      py_file: ${{ steps.get_version.outputs.py_file }}
+      module_name: ${{ steps.get_version.outputs.module_name }}
+      tag: ${{ steps.get_version.outputs.tag }}
+      pkg_ver: ${{ steps.get_version.outputs.pkg_ver }}
+      title: ${{ steps.get_version.outputs.title }}
+      base_name: ${{ steps.get_version.outputs.base_name }}
     steps:
-      - name: Скачивание кода
-        uses: actions/checkout@v4
-
-      - name: Автоопределение версии из скрипта
+      - uses: actions/checkout@v4
+      - name: Чтение версии из скрипта
         id: get_version
         shell: pwsh
         run: |
@@ -29,29 +34,32 @@ jobs:
           if (-not $bldNum) { $bldNum = "1" }
           
           $cleanVer = $ver.ToLower() -replace '^v', ''
-          $tag = "v$cleanVer.$bldNum"
-          $exeName = "SADB_${ver}_Build${bldNum}_Standalone"
+          $pkgVer = "$cleanVer.$bldNum"
+          $tag = "v$pkgVer"
+          $baseName = "SADB_${ver}_Build${bldNum}_Standalone"
           
           echo "py_file=$($pyFile.Name)" >> $env:GITHUB_OUTPUT
           echo "module_name=$($pyFile.BaseName)" >> $env:GITHUB_OUTPUT
           echo "tag=$tag" >> $env:GITHUB_OUTPUT
-          echo "title=SADB МУЛЬТИ-ИНСТРУМЕНТ $ver ($bld) Standalone" >> $env:GITHUB_OUTPUT
-          echo "exe_name=$exeName" >> $env:GITHUB_OUTPUT
+          echo "pkg_ver=$pkgVer" >> $env:GITHUB_OUTPUT
+          echo "title=SADB МУЛЬТИ-ИНСТРУМЕНТ $ver ($bld)" >> $env:GITHUB_OUTPUT
+          echo "base_name=$baseName" >> $env:GITHUB_OUTPUT
 
-      - name: Установка Python
-        uses: actions/setup-python@v5
+  # Этап 2: Сборка автономного EXE для Windows
+  build-windows:
+    needs: prepare
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-
-      - name: Установка PyInstaller и Pillow
-        run: |
-          python -m pip install --upgrade pip
-          pip install pyinstaller pillow
-
-      - name: Подготовка точки входа для вшитого ADB
+      - name: Установка зависимостей
+        run: pip install --upgrade pip pyinstaller pillow
+      - name: Подготовка точки входа
         shell: pwsh
         run: |
-          $mod = "${{ steps.get_version.outputs.module_name }}"
+          $mod = "${{ needs.prepare.outputs.module_name }}"
           @"
           import os, sys
           if getattr(sys, 'frozen', False) and hasattr(sys, '_MEIPASS'):
@@ -61,12 +69,11 @@ jobs:
               app = main_app.SADBFullApp()
               app.mainloop()
           "@ | Out-File -FilePath "_entry.pyw" -Encoding UTF8
-
-      - name: Сборка автономного EXE
+      - name: Упаковка Windows EXE
         shell: pwsh
         run: |
-          $mod = "${{ steps.get_version.outputs.module_name }}"
-          $exe = "${{ steps.get_version.outputs.exe_name }}"
+          $mod = "${{ needs.prepare.outputs.module_name }}"
+          $name = "${{ needs.prepare.outputs.base_name }}_Windows"
           pyinstaller --noconfirm --clean --onefile --windowed `
             --icon "ecco.ico" `
             --paths "." `
@@ -77,16 +84,116 @@ jobs:
             --add-binary "fastboot.exe;." `
             --add-data "ecco.ico;." `
             --add-data "ecco.png;." `
-            --name "$exe" `
+            --name "$name" `
             "_entry.pyw"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-bin
+          path: dist/*.exe
 
-      - name: Мгновенная публикация в Releases
+  # Этап 3: Сборка автономных DEB и RPM пакетов для Linux
+  build-linux-packages:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Установка зависимостей сборки (Tkinter, Ruby, FPM, RPM)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-tk python3-pil python3-pil.imagetk unzip curl ruby ruby-dev build-essential rpm
+          sudo gem install --no-document fpm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Установка PyInstaller и Pillow
+        run: pip install --upgrade pip pyinstaller pillow
+      - name: Скачивание утилит ADB и Fastboot для Linux
+        run: |
+          curl -L -o pt_linux.zip https://google.com
+          unzip -q pt_linux.zip
+          cp platform-tools/adb platform-tools/fastboot .
+          chmod +x adb fastboot
+      - name: Подготовка точки входа
+        run: |
+          MOD="${{ needs.prepare.outputs.module_name }}"
+          cat << EOF > _entry.py
+          import os, sys
+          if getattr(sys, 'frozen', False) and hasattr(sys, '_MEIPASS'):
+              os.environ['PATH'] = sys._MEIPASS + os.pathsep + os.environ.get('PATH', '')
+          import $MOD as main_app
+          if __name__ == '__main__':
+              app = main_app.SADBFullApp()
+              app.mainloop()
+          EOF
+      - name: Сборка автономного бинарника Linux
+        run: |
+          MOD="${{ needs.prepare.outputs.module_name }}"
+          pyinstaller --noconfirm --clean --onefile --windowed \
+            --paths "." \
+            --hidden-import "$MOD" \
+            --add-binary "adb:." \
+            --add-binary "fastboot:." \
+            --add-data "ecco.png:." \
+            --name "sadb-multitool" \
+            "_entry.py"
+      - name: Подготовка структуры пакета и ярлыка меню
+        run: |
+          mkdir -p pkg_root/usr/bin
+          mkdir -p pkg_root/usr/share/applications
+          mkdir -p pkg_root/usr/share/icons/hicolor/256x256/apps
+          
+          cp dist/sadb-multitool pkg_root/usr/bin/sadb-multitool
+          chmod 755 pkg_root/usr/bin/sadb-multitool
+          cp ecco.png pkg_root/usr/share/icons/hicolor/256x256/apps/sadb-multitool.png
+          
+          cat << 'EOF' > pkg_root/usr/share/applications/sadb-multitool.desktop
+          [Desktop Entry]
+          Name=SADB Multi-Tool
+          Comment=Android Debug Bridge & Fastboot GUI Multi-Tool
+          Exec=/usr/bin/sadb-multitool
+          Icon=sadb-multitool
+          Terminal=false
+          Type=Application
+          Categories=Utility;Development;
+          EOF
+      - name: Упаковка в .DEB и .RPM пакеты
+        run: |
+          VER="${{ needs.prepare.outputs.pkg_ver }}"
+          mkdir -p out_packages
+          
+          fpm -s dir -t deb -n "sadb-multitool" -v "$VER" \
+            --architecture amd64 \
+            --description "SADB Multi-Tool GUI for Android ADB and Fastboot" \
+            --package "out_packages/sadb-multitool_${VER}_amd64.deb" \
+            -C pkg_root .
+            
+          fpm -s dir -t rpm -n "sadb-multitool" -v "$VER" \
+            --architecture x86_64 \
+            --description "SADB Multi-Tool GUI for Android ADB and Fastboot" \
+            --package "out_packages/sadb-multitool-${VER}-1.x86_64.rpm" \
+            -C pkg_root .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: out_packages/*
+
+  # Этап 4: Публикация Windows EXE, DEB и RPM в Releases
+  publish-release:
+    needs: [prepare, build-windows, build-linux-packages]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release_files
+      - name: Публикация в Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.get_version.outputs.tag }}
-          name: ${{ steps.get_version.outputs.title }}
+          tag_name: ${{ needs.prepare.outputs.tag }}
+          name: ${{ needs.prepare.outputs.title }}
           draft: false
           prerelease: false
           make_latest: true
           generate_release_notes: true
-          files: dist/${{ steps.get_version.outputs.exe_name }}.exe
+          files: |
+            release_files/windows-bin/*
+            release_files/linux-packages/*
