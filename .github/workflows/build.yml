@@ -109,7 +109,7 @@ jobs:
         run: pip install --upgrade pip pyinstaller pillow
       - name: Скачивание утилит ADB и Fastboot для Linux
         run: |
-          curl -L -o pt_linux.zip https://google.com
+          curl -fSL -o pt_linux.zip https://google.com
           unzip -q pt_linux.zip
           cp platform-tools/adb platform-tools/fastboot .
           chmod +x adb fastboot
