@@ -1,4 +1,4 @@
-<img width="983" height="716" alt="image" src="https://github.com/user-attachments/assets/e034992c-c05c-4610-b6ec-6327d7ae4849" /># 🤖 SADB МУЛЬТИ-ИНСТРУМЕНТ (V5.3 Build 2)
+# 🤖 SADB МУЛЬТИ-ИНСТРУМЕНТ (V5.3 Build 2)
 
 Графическая утилита для Windows для удобного управления Android-устройствами через **ADB** и **Fastboot**. Доступна в виде полностью автономного `.exe` файла со встроенными утилитами Android.
 
