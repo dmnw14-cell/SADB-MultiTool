@@ -1,4 +1,4 @@
-name: Build Standalone EXE
+name: Build and Publish Release
 
 on:
   push:
@@ -9,12 +9,34 @@ permissions:
   contents: write
 
 jobs:
-  build:
+  build-release:
     runs-on: windows-latest
 
     steps:
-      - name: Скачивание файлов репозитория
+      - name: Скачивание кода
         uses: actions/checkout@v4
+
+      - name: Автоопределение версии из скрипта
+        id: get_version
+        shell: pwsh
+        run: |
+          $pyFile = Get-ChildItem -Filter "SADB_*.pyw" | Select-Object -First 1
+          $content = Get-Content $pyFile.FullName -Raw
+          
+          $ver = if ($content -match 'APP_VERSION\s*=\s*"([^"]+)"') { $matches[1] } else { "V5.3" }
+          $bld = if ($content -match 'BUILD_NUMBER\s*=\s*"([^"]+)"') { $matches[1] } else { "Build 2" }
+          $bldNum = ($bld -replace '[^0-9]', '')
+          if (-not $bldNum) { $bldNum = "1" }
+          
+          $cleanVer = $ver.ToLower() -replace '^v', ''
+          $tag = "v$cleanVer.$bldNum"
+          $exeName = "SADB_${ver}_Build${bldNum}_Standalone"
+          
+          echo "py_file=$($pyFile.Name)" >> $env:GITHUB_OUTPUT
+          echo "module_name=$($pyFile.BaseName)" >> $env:GITHUB_OUTPUT
+          echo "tag=$tag" >> $env:GITHUB_OUTPUT
+          echo "title=SADB МУЛЬТИ-ИНСТРУМЕНТ $ver ($bld) Standalone" >> $env:GITHUB_OUTPUT
+          echo "exe_name=$exeName" >> $env:GITHUB_OUTPUT
 
       - name: Установка Python
         uses: actions/setup-python@v5
@@ -27,35 +49,44 @@ jobs:
           pip install pyinstaller pillow
 
       - name: Подготовка точки входа для вшитого ADB
+        shell: pwsh
         run: |
+          $mod = "${{ steps.get_version.outputs.module_name }}"
           @"
           import os, sys
           if getattr(sys, 'frozen', False) and hasattr(sys, '_MEIPASS'):
               os.environ['PATH'] = sys._MEIPASS + os.pathsep + os.environ.get('PATH', '')
-          import SADB_V5_3_Build2 as main_app
+          import $mod as main_app
           if __name__ == '__main__':
               app = main_app.SADBFullApp()
               app.mainloop()
           "@ | Out-File -FilePath "_entry.pyw" -Encoding UTF8
 
       - name: Сборка автономного EXE
+        shell: pwsh
         run: |
+          $mod = "${{ steps.get_version.outputs.module_name }}"
+          $exe = "${{ steps.get_version.outputs.exe_name }}"
           pyinstaller --noconfirm --clean --onefile --windowed `
             --icon "ecco.ico" `
             --paths "." `
-            --hidden-import "SADB_V5_3_Build2" `
+            --hidden-import "$mod" `
             --add-binary "adb.exe;." `
             --add-binary "AdbWinApi.dll;." `
             --add-binary "AdbWinUsbApi.dll;." `
             --add-binary "fastboot.exe;." `
             --add-data "ecco.ico;." `
             --add-data "ecco.png;." `
-            --name "SADB_V5.3_Build2_Standalone" `
+            --name "$exe" `
             "_entry.pyw"
 
-      - name: Публикация EXE в Releases
+      - name: Мгновенная публикация в Releases
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v5.3.2
-          name: SADB МУЛЬТИ-ИНСТРУМЕНТ V5.3 (Build 2) Standalone
-          files: dist/SADB_V5.3_Build2_Standalone.exe
+          tag_name: ${{ steps.get_version.outputs.tag }}
+          name: ${{ steps.get_version.outputs.title }}
+          draft: false
+          prerelease: false
+          make_latest: true
+          generate_release_notes: true
+          files: dist/${{ steps.get_version.outputs.exe_name }}.exe
