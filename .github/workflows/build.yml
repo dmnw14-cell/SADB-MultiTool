@@ -97,22 +97,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Установка зависимостей сборки (Tkinter, Ruby, FPM, RPM)
+      - name: Установка зависимостей сборки и утилит ADB/Fastboot
         run: |
           sudo apt-get update
-          sudo apt-get install -y python3-tk python3-pil python3-pil.imagetk unzip curl ruby ruby-dev build-essential rpm
+          sudo apt-get install -y python3-tk python3-pil python3-pil.imagetk adb fastboot ruby ruby-dev build-essential rpm
           sudo gem install --no-document fpm
+          cp $(which adb) $(which fastboot) .
+          chmod +x adb fastboot
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Установка PyInstaller и Pillow
         run: pip install --upgrade pip pyinstaller pillow
-      - name: Скачивание утилит ADB и Fastboot для Linux
-        run: |
-          curl -fSL -o pt_linux.zip https://google.com
-          unzip -q pt_linux.zip
-          cp platform-tools/adb platform-tools/fastboot .
-          chmod +x adb fastboot
       - name: Подготовка точки входа
         run: |
           MOD="${{ needs.prepare.outputs.module_name }}"
