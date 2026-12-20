@@ -1,4 +1,4 @@
-# 🤖 SADB МУЛЬТИ-ИНСТРУМЕНТ (V5.3 Build 2)
+<img width="983" height="716" alt="image" src="https://github.com/user-attachments/assets/e034992c-c05c-4610-b6ec-6327d7ae4849" /># 🤖 SADB МУЛЬТИ-ИНСТРУМЕНТ (V5.3 Build 2)
 
 Графическая утилита для Windows для удобного управления Android-устройствами через **ADB** и **Fastboot**. Доступна в виде полностью автономного `.exe` файла со встроенными утилитами Android.
 
@@ -14,3 +14,4 @@
 2. Скачайте автономный файл **`SADB_V5.3_Build2.exe`** (не требует установки Python и ADB).
 3. Запустите программу от имени пользователя.
 
+<img width="983" height="716" alt="image" src="https://github.com/user-attachments/assets/94d14789-651a-4c5f-9637-34a03450d2be" />
