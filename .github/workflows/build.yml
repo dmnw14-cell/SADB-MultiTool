@@ -1,0 +1,61 @@
+name: Build Standalone EXE
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Скачивание файлов репозитория
+        uses: actions/checkout@v4
+
+      - name: Установка Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Установка PyInstaller и Pillow
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyinstaller pillow
+
+      - name: Подготовка точки входа для вшитого ADB
+        run: |
+          @"
+          import os, sys
+          if getattr(sys, 'frozen', False) and hasattr(sys, '_MEIPASS'):
+              os.environ['PATH'] = sys._MEIPASS + os.pathsep + os.environ.get('PATH', '')
+          import SADB_V5_3_Build2 as main_app
+          if __name__ == '__main__':
+              app = main_app.SADBFullApp()
+              app.mainloop()
+          "@ | Out-File -FilePath "_entry.pyw" -Encoding UTF8
+
+      - name: Сборка автономного EXE
+        run: |
+          pyinstaller --noconfirm --clean --onefile --windowed `
+            --icon "ecco.ico" `
+            --paths "." `
+            --hidden-import "SADB_V5_3_Build2" `
+            --add-binary "adb.exe;." `
+            --add-binary "AdbWinApi.dll;." `
+            --add-binary "AdbWinUsbApi.dll;." `
+            --add-binary "fastboot.exe;." `
+            --add-data "ecco.ico;." `
+            --add-data "ecco.png;." `
+            --name "SADB_V5.3_Build2_Standalone" `
+            "_entry.pyw"
+
+      - name: Публикация EXE в Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v5.3.2
+          name: SADB МУЛЬТИ-ИНСТРУМЕНТ V5.3 (Build 2) Standalone
+          files: dist/SADB_V5.3_Build2_Standalone.exe
